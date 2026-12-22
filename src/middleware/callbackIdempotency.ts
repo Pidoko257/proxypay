@@ -50,6 +50,32 @@ export class CallbackIdempotencyStore {
     idempotencyKey: string,
     payloadHash: string
   ): Promise<CallbackRecord | null> {
+    // Check Redis first so idempotency is shared across all replicas (#1039)
+    try {
+      const redisKey = buildRedisKey(provider, idempotencyKey);
+      const cached = await redisClient.get(redisKey);
+      if (cached) {
+        return JSON.parse(cached) as CallbackRecord;
+      }
+      const hashKey = buildHashKey(provider, payloadHash);
+      const existingKey = await redisClient.get(hashKey);
+      if (existingKey) {
+        const byHash = await redisClient.get(buildRedisKey(provider, existingKey));
+        if (byHash) {
+          return JSON.parse(byHash) as CallbackRecord;
+        }
+        return {
+          idempotencyKey: existingKey,
+          payloadHash,
+          provider,
+          receivedAt: new Date(),
+          status: "duplicate",
+        };
+      }
+    } catch (err) {
+      logger.error({ err, provider, idempotencyKey }, "Callback idempotency Redis lookup failed");
+    }
+
     const fullKey = `${provider}:${idempotencyKey}`;
     const record = this.records.get(fullKey);
     if (record) {
@@ -68,23 +94,6 @@ export class CallbackIdempotencyStore {
       if (byHash && Date.now() - byHash.receivedAt.getTime() <= this.ttlMs) {
         return byHash;
       }
-    }
-
-    // Fall back to Redis so duplicates are detected across restarts and replicas
-    try {
-      const redisKey = buildRedisKey(provider, idempotencyKey);
-      const exists = await redisClient.exists(redisKey);
-      if (exists) {
-        return {
-          idempotencyKey,
-          payloadHash,
-          provider,
-          receivedAt: new Date(),
-          status: "duplicate",
-        };
-      }
-    } catch (err) {
-      logger.error({ err, provider, idempotencyKey }, "Callback idempotency Redis lookup failed");
     }
 
     return null;
@@ -129,6 +138,17 @@ export class CallbackIdempotencyStore {
       status: "received",
     };
 
+    try {
+      await redisClient.set(
+        buildRedisKey(provider, idempotencyKey),
+        JSON.stringify(record),
+        "EX",
+        this.ttlSeconds,
+      );
+    } catch (err) {
+      logger.error({ err, provider, idempotencyKey }, "Callback idempotency Redis record write failed");
+    }
+
     this.records.set(fullKey, record);
     this.hashIndex.set(`${provider}:${payloadHash}`, fullKey);
     return record;
@@ -141,6 +161,11 @@ export class CallbackIdempotencyStore {
       record.status = "processed";
       record.statusCode = statusCode;
       record.responseBody = responseBody;
+      void redisClient
+        .set(buildRedisKey(provider, idempotencyKey), JSON.stringify(record), "EX", this.ttlSeconds)
+        .catch((err) => {
+          logger.error({ err, provider, idempotencyKey }, "Callback idempotency Redis update failed");
+        });
     }
   }
 

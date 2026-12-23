@@ -206,6 +206,15 @@ app.use(sentryBreadcrumbMiddleware);
 
 app.use(rateLimitMiddleware);
 
+// Expose standard & legacy rate-limit headers so browser clients can inspect them (#1038)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader(
+    "Access-Control-Expose-Headers",
+    "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, Retry-After",
+  );
+  next();
+});
+
 app.use(metricsMiddleware);
 app.use(helmet());
 
@@ -622,9 +631,12 @@ app.use("/oauth", createOAuthRouter());
 app.use("/api/transactions/filters", transactionFilterRouter);
 
 // Replay retried mutations instead of processing them twice (Idempotency-Key)
-app.use("/api/v1/transactions", idempotency());
-app.use("/api/transactions", idempotency());
-app.use("/api/bulk", idempotency());
+app.use("/api/v1/transactions", slidingWindowRateLimit("payment"), idempotency());
+app.use("/api/transactions", slidingWindowRateLimit("payment"), idempotency());
+app.use("/api/bulk", slidingWindowRateLimit("payment"), idempotency());
+app.use("/api/v1/stats", slidingWindowRateLimit("readonly"));
+app.use("/api/stats", slidingWindowRateLimit("readonly"));
+app.use("/api/reports", slidingWindowRateLimit("readonly"));
 
 app.use("/api/v1/transactions", transactionRoutesV1);
 app.use("/api/v1/transactions", transactionDisputeRoutesV1);

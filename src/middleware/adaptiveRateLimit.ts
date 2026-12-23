@@ -246,12 +246,20 @@ export async function recordProviderResponse(
   }
 
   if (statusCode >= 500) {
-    // Server error – treat as potential rate limiting
+    // Only back off on sustained 5xx failures (>= 3 consecutive) so a single
+    // transient upstream error does not over-throttle legitimate traffic (#1037).
     rateLimitViolationsTotal.inc({
       provider,
       status_code: String(statusCode),
     });
-    await backoff(provider, cfg);
+    const state = (await getState(provider)) ?? getInMemoryState(provider, cfg.defaultRps);
+    state.consecutiveFailures += 1;
+    state.lastFailureTime = Date.now();
+    await setState(provider, state);
+    inMemoryState.set(provider, state);
+    if (state.consecutiveFailures >= 3) {
+      await backoff(provider, cfg);
+    }
     return;
   }
 
@@ -300,7 +308,9 @@ export function createAdaptiveRateLimitMiddleware(
     res: Response,
     next: NextFunction,
   ): Promise<void> {
-    const key = `adaptive:${provider}`;
+    const clientKey =
+      (req.headers["x-api-key"] as string | undefined) ?? req.ip ?? "default";
+    const key = `adaptive:${provider}:${clientKey}`;
     const now = Date.now();
 
     // Get current RPS (may be adjusted by provider feedback)

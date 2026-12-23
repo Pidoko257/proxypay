@@ -62,11 +62,8 @@ function resolveIdentifier(req: Request): string {
   const jwtApiKey = (req as any).jwtUser?.apiKey;
   if (jwtApiKey) return `apikey:${jwtApiKey}`;
 
-  // 3. Fallback: IP address
-  const ip =
-    (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ??
-    req.ip ??
-    "unknown";
+  // 3. Fallback: Express-resolved IP address (respects app `trust proxy` without trusting raw X-Forwarded-For)
+  const ip = req.ip ?? req.socket?.remoteAddress ?? "unknown";
   return `ip:${ip}`;
 }
 

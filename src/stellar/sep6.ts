@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Router, Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { StrKey } from "stellar-sdk";
@@ -21,6 +22,21 @@ const getSep6FallbackConfig = () => ({
     },
   },
 });
+
+/**
+ * SEP-6 fee terms have no stored version counter, so derive one from their
+ * contents: any change to the terms yields a different version.
+ */
+const getFeeConfigVersion = (asset: {
+  fee_fixed: number;
+  fee_percent: number;
+  min_amount: number;
+  max_amount: number;
+}): string => {
+  const terms = [asset.fee_fixed, asset.fee_percent, asset.min_amount, asset.max_amount];
+  const digest = createHash("sha256").update(JSON.stringify(terms)).digest("hex");
+  return `sha256:${digest.slice(0, 16)}`;
+};
 
 export const createSep6Router = (db: Pool): Router => {
   const sep6Router = Router();
@@ -213,6 +229,8 @@ export const createSep6Router = (db: Pool): Router => {
           strategyName: `SEP-6 ${asset_code} Deposit`,
           strategyType: "mixed",
           strategyScope: "sep6",
+          feeConfigId: `sep6_${asset_code}`,
+          feeConfigVersion: getFeeConfigVersion(assetConfig),
           feePercentage: feePercent,
           flatAmount: feeFixed,
           feeMinimum: assetConfig.min_amount,
@@ -324,6 +342,8 @@ export const createSep6Router = (db: Pool): Router => {
           strategyName: `SEP-6 ${asset_code} Withdrawal`,
           strategyType: "mixed",
           strategyScope: "sep6",
+          feeConfigId: `sep6_${asset_code}`,
+          feeConfigVersion: getFeeConfigVersion(assetConfig),
           feePercentage: feePercent,
           flatAmount: feeFixed,
           feeMinimum: assetConfig.min_amount,

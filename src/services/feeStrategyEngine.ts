@@ -87,6 +87,8 @@ export interface FeeStrategy {
   updatedBy: string;
   createdAt: Date;
   updatedAt: Date;
+  /** Incremented by the database on every update. */
+  version?: number;
 }
 
 export interface FeeCalculationContext {
@@ -510,6 +512,7 @@ function rowToStrategy(row: Record<string, unknown>): FeeStrategy {
     updatedBy: row.updated_by as string,
     createdAt: row.created_at as Date,
     updatedAt: row.updated_at as Date,
+    version: row.version as number | undefined,
   };
 }
 
@@ -536,7 +539,8 @@ const STRATEGY_SELECT = `
   created_by,
   updated_by,
   created_at,
-  updated_at
+  updated_at,
+  version
 `;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -579,6 +583,7 @@ export class FeeStrategyEngine {
             amount: ctx.amount,
             fee,
             strategyId: strategy.id,
+            strategyVersion: strategy.version,
             strategyName: strategy.name,
             strategyType: strategy.strategyType,
             scope: strategy.scope,
@@ -592,7 +597,7 @@ export class FeeStrategyEngine {
           "[FeeStrategyEngine] fee calculation",
         );
 
-        return {
+        const calcResult: FeeCalculationResult = {
           fee,
           total: parseFloat((ctx.amount + fee).toFixed(2)),
           strategyUsed: strategy.name,
@@ -620,6 +625,8 @@ export class FeeStrategyEngine {
           strategyName: strategy.name,
           strategyType: strategy.strategyType,
           strategyScope: strategy.scope,
+          feeConfigId: strategy.id,
+          feeConfigVersion: strategy.version?.toString() ?? null,
           feePercentage: strategy.feePercentage ?? null,
           flatAmount: strategy.flatAmount ?? null,
           feeMinimum: strategy.feeMinimum ?? null,
@@ -653,6 +660,26 @@ export class FeeStrategyEngine {
         warnings: [],
       },
     };
+
+    // Persist audit record for the default (zero-fee) case as well (non-fatal)
+    await feeAuditService.logFeeCalculation({
+      userId: ctx.userId,
+      provider: ctx.provider,
+      inputAmount: ctx.amount,
+      calculatedFee: 0,
+      totalAmount: ctx.amount,
+      strategyId: "",
+      strategyName: "none",
+      strategyType: "flat",
+      strategyScope: "global",
+      feeConfigId: null,
+      feeConfigVersion: null,
+      timeOverrideActive: false,
+      rawFee: 0,
+      clampedFee: 0,
+    });
+
+    return defaultResult;
   }
 
   /**
@@ -726,24 +753,6 @@ export class FeeStrategyEngine {
         warnings,
       },
     };
-
-    // Persist audit record for the default (zero-fee) case as well (non-fatal)
-    await feeAuditService.logFeeCalculation({
-      userId: ctx.userId,
-      provider: ctx.provider,
-      inputAmount: ctx.amount,
-      calculatedFee: 0,
-      totalAmount: ctx.amount,
-      strategyId: "",
-      strategyName: "none",
-      strategyType: "flat",
-      strategyScope: "global",
-      timeOverrideActive: false,
-      rawFee: 0,
-      clampedFee: 0,
-    });
-
-    return defaultResult;
   }
 
   /**

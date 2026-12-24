@@ -1,4 +1,5 @@
 import { pool } from "../config/database";
+import logger from "../utils/logger";
 
 export interface FeeAuditRecord {
   id: string;
@@ -12,6 +13,10 @@ export interface FeeAuditRecord {
   strategyName: string;
   strategyType: string;
   strategyScope: string;
+  /** Fee configuration that produced the fee. Null when none applied. */
+  feeConfigId: string | null;
+  /** Version of that configuration. Null for entries predating versioning. */
+  feeConfigVersion: string | null;
   feePercentage: number | null;
   flatAmount: number | null;
   feeMinimum: number | null;
@@ -33,6 +38,13 @@ export interface LogFeeAuditInput {
   strategyName: string;
   strategyType: string;
   strategyScope: string;
+  /**
+   * Fee configuration that produced the fee, or null when none applied.
+   * Required so that no caller can log a fee without stating its origin.
+   */
+  feeConfigId: string | null;
+  /** Version of that configuration at calculation time. */
+  feeConfigVersion: string | null;
   feePercentage?: number | null;
   flatAmount?: number | null;
   feeMinimum?: number | null;
@@ -67,8 +79,10 @@ export class FeeAuditService {
           fee_maximum,
           time_override_active,
           raw_fee,
-          clamped_fee
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+          clamped_fee,
+          fee_config_id,
+          fee_config_version
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
       `;
 
       await pool.query(query, [
@@ -89,13 +103,11 @@ export class FeeAuditService {
         input.timeOverrideActive,
         input.rawFee,
         input.clampedFee,
+        input.feeConfigId,
+        input.feeConfigVersion,
       ]);
     } catch (error) {
-      console.error(
-        `[FeeAuditService] Failed to log fee calculation: ${
-          error instanceof Error ? error.message : "Unknown error"
-        }`,
-      );
+      logger.error({ err: error }, "[FeeAuditService] Failed to log fee calculation");
       // Non-fatal — do not rethrow
     }
   }
@@ -109,6 +121,7 @@ export class FeeAuditService {
     userId?: string;
     provider?: string;
     strategyId?: string;
+    feeConfigId?: string;
     from?: Date;
     to?: Date;
     limit?: number;
@@ -133,6 +146,10 @@ export class FeeAuditService {
     if (filters.strategyId) {
       conditions.push(`strategy_id = $${idx++}`);
       params.push(filters.strategyId);
+    }
+    if (filters.feeConfigId) {
+      conditions.push(`fee_config_id = $${idx++}`);
+      params.push(filters.feeConfigId);
     }
     if (filters.from) {
       conditions.push(`created_at >= $${idx++}`);
@@ -170,6 +187,8 @@ export class FeeAuditService {
          strategy_name     AS "strategyName",
          strategy_type     AS "strategyType",
          strategy_scope    AS "strategyScope",
+         fee_config_id     AS "feeConfigId",
+         fee_config_version AS "feeConfigVersion",
          fee_percentage    AS "feePercentage",
          flat_amount       AS "flatAmount",
          fee_minimum       AS "feeMinimum",
@@ -197,6 +216,8 @@ export class FeeAuditService {
       strategyName: row.strategyName,
       strategyType: row.strategyType,
       strategyScope: row.strategyScope,
+      feeConfigId: row.feeConfigId ?? null,
+      feeConfigVersion: row.feeConfigVersion ?? null,
       feePercentage: row.feePercentage != null ? parseFloat(row.feePercentage) : null,
       flatAmount: row.flatAmount != null ? parseFloat(row.flatAmount) : null,
       feeMinimum: row.feeMinimum != null ? parseFloat(row.feeMinimum) : null,

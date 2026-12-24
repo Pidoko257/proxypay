@@ -349,3 +349,15 @@ amount, fee, strategy, scope, user, provider, cap and adjustment flags), and
 every adjustment additionally emits a `fee_calculation_validation` warning. Both
 are picked up by the centralised pino logger, so fee decisions are traceable in
 Loki/stdout without extra infrastructure.
+
+Each calculation is also stored in `fee_audit_log` with `fee_config_id` and
+`fee_config_version`, identifying the exact configuration that produced the fee:
+
+- **Fee strategies** — the strategy's id and its `version`, which the database
+  increments on every update. The contents of each version are in
+  `fee_strategy_audit.new_values`.
+- **SEP-6** — `sep6_<asset>` and a hash of the fee terms.
+- **No matching strategy** — both are null.
+
+Entries logged before versioning was introduced have a null version. Filter by
+configuration with `GET /api/fees/audit?feeConfigId=<id>`.

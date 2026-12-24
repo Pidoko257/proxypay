@@ -215,6 +215,8 @@ describe("SEP-6 Fee Tracking", () => {
 
       const auditCall = mockFeeAuditService.logFeeCalculation.mock.calls[0][0];
       expect(auditCall.strategyId).toBe("sep6_USDC");
+      expect(auditCall.feeConfigId).toBe("sep6_USDC");
+      expect(auditCall.feeConfigVersion).toMatch(/^sha256:[0-9a-f]{16}$/);
       expect(auditCall.feePercentage).toBe(0.5); // USDC config
       expect(auditCall.flatAmount).toBe(1); // USDC config
     });

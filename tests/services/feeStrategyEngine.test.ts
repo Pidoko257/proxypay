@@ -21,6 +21,7 @@ jest.mock("../../src/config/redis", () => ({
 
 import { pool } from "../../src/config/database";
 import { redisClient } from "../../src/config/redis";
+import { feeAuditService } from "../../src/services/feeAuditService";
 import {
   FeeStrategyEngine,
   FeeStrategy,
@@ -83,6 +84,7 @@ function pgResult(strategies: FeeStrategy[]) {
     updated_by: s.updatedBy,
     created_at: s.createdAt,
     updated_at: s.updatedAt,
+    version: s.version,
   }));
   return { rows, rowCount: rows.length };
 }
@@ -100,6 +102,44 @@ describe("FeeStrategyEngine", () => {
     mockRedis.get.mockResolvedValue(null);
     mockRedis.keys.mockResolvedValue([]);
     engine = new FeeStrategyEngine();
+  });
+
+  // ── Audit link to fee configuration ────────────────────────────────────────
+
+  describe("fee audit entry", () => {
+    let logSpy: jest.SpyInstance;
+    beforeEach(() => {
+      logSpy = jest.spyOn(feeAuditService, "logFeeCalculation").mockResolvedValue();
+    });
+    afterEach(() => logSpy.mockRestore());
+
+    it("records the id and version of the strategy that produced the fee", async () => {
+      const strategy = makeStrategy({ version: 4 });
+      mockPool.query.mockResolvedValueOnce(pgResult([strategy]) as any);
+
+      await engine.calculateFee({ amount: 10_000 });
+
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          feeConfigId: strategy.id,
+          feeConfigVersion: "4",
+          calculatedFee: 150,
+        }),
+      );
+    });
+
+    it("records a null configuration when no strategy matched", async () => {
+      mockPool.query.mockResolvedValueOnce(pgResult([]) as any);
+
+      const result = await engine.calculateFee({ amount: 10_000 });
+
+      expect(result.strategyUsed).toBe("none");
+      expect(logSpy).toHaveBeenCalledTimes(1);
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ feeConfigId: null, feeConfigVersion: null, calculatedFee: 0 }),
+      );
+    });
   });
 
   // ── Percentage strategy ────────────────────────────────────────────────────
@@ -395,13 +435,14 @@ describe("FeeStrategyEngine", () => {
 
     it("uses Redis cache on second call", async () => {
       const strategy = makeStrategy();
-      const cached = JSON.stringify([strategy]);
+      const cached = JSON.stringify({ version: 0, data: [strategy] });
       mockRedis.get.mockResolvedValueOnce(cached);
 
       const result = await engine.calculateFee({ amount: 10_000 });
 
-      // DB should NOT be called because cache hit
-      expect(mockPool.query).not.toHaveBeenCalled();
+      // Strategies come from the cache; the only DB call is the audit insert
+      expect(mockPool.query).toHaveBeenCalledTimes(1);
+      expect(mockPool.query.mock.calls[0][0]).toMatch(/INSERT INTO fee_audit_log/);
       expect(result.fee).toBe(150);
     });
 

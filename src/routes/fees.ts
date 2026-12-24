@@ -12,6 +12,7 @@ import { authenticateToken } from "../middleware/auth";
 import { calculateFeeForUser } from "../utils/fees";
 import { ERROR_CODES } from "../constants/errorCodes";
 import { createError } from "../middleware/errorHandler";
+import logger from "../utils/logger";
 
 const router = Router();
 
@@ -69,13 +70,15 @@ const estimateFeeSchema = z.object({
  */
 const logFeeAction = (action: string) => {
   return (req: Request, res: Response, next: any) => {
-    console.log(`[FEE ACTION] ${action}`, {
-      adminId: req.jwtUser?.userId,
-      method: req.method,
-      path: req.originalUrl,
-      body: req.body,
-      timestamp: new Date().toISOString(),
-    });
+    logger.info(
+      {
+        adminId: req.jwtUser?.userId,
+        method: req.method,
+        path: req.originalUrl,
+        body: req.body,
+      },
+      `[FEE ACTION] ${action}`,
+    );
     next();
   };
 };
@@ -213,7 +216,7 @@ router.post("/estimate", async (req: Request, res: Response) => {
       });
     }
 
-    console.error("Fee estimation error:", error);
+    logger.error({ err: error }, "Fee estimation error");
     throw createError(ERROR_CODES.INTERNAL_ERROR, "Failed to estimate fee", {
       success: false,
       error: "Failed to estimate fee",
@@ -244,7 +247,7 @@ router.post("/calculate", async (req: Request, res: Response) => {
       });
     }
 
-    console.error("Fee calculation error:", error);
+    logger.error({ err: error }, "Fee calculation error");
     throw createError(ERROR_CODES.INTERNAL_ERROR, "Failed to calculate fee", {
       success: false,
       error: "Failed to calculate fee",
@@ -269,7 +272,7 @@ router.get(
         data: configurations,
       });
     } catch (error: any) {
-      console.error("Get configurations error:", error);
+      logger.error({ err: error }, "Get configurations error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch fee configurations",
@@ -295,7 +298,7 @@ router.get("/configurations/active", async (req: Request, res: Response) => {
       data: activeConfig,
     });
   } catch (error: any) {
-    console.error("Get active configuration error:", error);
+    logger.error({ err: error }, "Get active configuration error");
     throw createError(
       ERROR_CODES.INTERNAL_ERROR,
       "Failed to fetch fee configurations",
@@ -338,7 +341,7 @@ router.get(
         data: configuration,
       });
     } catch (error: any) {
-      console.error("Get configuration error:", error);
+      logger.error({ err: error }, "Get configuration error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch fee configuration",
@@ -395,7 +398,7 @@ router.post(
         );
       }
 
-      console.error("Create configuration error:", error);
+      logger.error({ err: error }, "Create configuration error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to create fee configuration",
@@ -452,7 +455,7 @@ router.put(
         });
       }
 
-      console.error("Update configuration error:", error);
+      logger.error({ err: error }, "Update configuration error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to update fee configuration",
@@ -507,7 +510,7 @@ router.delete(
         });
       }
 
-      console.error("Delete configuration error:", error);
+      logger.error({ err: error }, "Delete configuration error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to delete fee configuration",
@@ -557,7 +560,7 @@ router.post(
         message: "Fee configuration activated successfully",
       });
     } catch (error: any) {
-      console.error("Activate configuration error:", error);
+      logger.error({ err: error }, "Activate configuration error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to activate fee configuration",
@@ -589,7 +592,7 @@ router.get(
         data: auditHistory,
       });
     } catch (error: any) {
-      console.error("Get audit history error:", error);
+      logger.error({ err: error }, "Get audit history error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch audit history",
@@ -622,7 +625,7 @@ router.post(
         version,
       });
     } catch (error: any) {
-      console.error("Cache invalidation error:", error);
+      logger.error({ err: error }, "Cache invalidation error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to invalidate fee caches",
@@ -654,7 +657,7 @@ router.get(
         data: { ...metrics, version },
       });
     } catch (error: any) {
-      console.error("Cache metrics error:", error);
+      logger.error({ err: error }, "Cache metrics error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch cache metrics",
@@ -670,7 +673,7 @@ router.get(
 /**
  * GET /api/fees/audit
  * Retrieve paginated fee calculation audit records (admin only).
- * Query params: transactionId, userId, provider, strategyId, from, to, limit, offset
+ * Query params: transactionId, userId, provider, strategyId, feeConfigId, from, to, limit, offset
  */
 router.get(
   "/audit",
@@ -684,6 +687,7 @@ router.get(
         userId,
         provider,
         strategyId,
+        feeConfigId,
         from,
         to,
         limit,
@@ -695,6 +699,7 @@ router.get(
         userId: userId || undefined,
         provider: provider || undefined,
         strategyId: strategyId || undefined,
+        feeConfigId: feeConfigId || undefined,
         from: from ? new Date(from) : undefined,
         to: to ? new Date(to) : undefined,
         limit: limit ? parseInt(limit, 10) : undefined,
@@ -713,7 +718,7 @@ router.get(
         },
       });
     } catch (error: any) {
-      console.error("Fee audit fetch error:", error);
+      logger.error({ err: error }, "Fee audit fetch error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch fee audit records",
@@ -837,7 +842,7 @@ router.get(
         },
       });
     } catch (error: any) {
-      console.error("SEP-6 fee breakdown fetch error:", error);
+      logger.error({ err: error }, "SEP-6 fee breakdown fetch error");
       throw createError(
         ERROR_CODES.INTERNAL_ERROR,
         "Failed to fetch SEP-6 fee breakdown",

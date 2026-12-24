@@ -1,7 +1,7 @@
 import { FeeAuditService, LogFeeAuditInput } from "../../services/feeAuditService";
 import { pool } from "../../config/database";
 
-jest.mock("../../config/database");
+jest.mock("../../config/database", () => ({ pool: { query: jest.fn() } }));
 
 const mockPool = pool as jest.Mocked<typeof pool>;
 
@@ -19,6 +19,8 @@ describe("FeeAuditService", () => {
     strategyName: "Standard 1.5%",
     strategyType: "percentage",
     strategyScope: "global",
+    feeConfigId: "strategy-uuid-001",
+    feeConfigVersion: "3",
     feePercentage: 1.5,
     flatAmount: null,
     feeMinimum: 50,
@@ -56,6 +58,18 @@ describe("FeeAuditService", () => {
       expect(queryParams).toContain(false);
     });
 
+    it("records the fee configuration id and version", async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 1 } as any);
+
+      await service.logFeeCalculation({ ...baseInput, feeConfigId: "cfg-1", feeConfigVersion: "7" });
+
+      const [sql, params] = mockPool.query.mock.calls[0] as unknown as [string, unknown[]];
+      const columns = sql.match(/\(([\s\S]*?)\)\s*VALUES/)![1].split(",").map((c) => c.trim());
+      expect(columns).toHaveLength(params.length);
+      expect(params[columns.indexOf("fee_config_id")]).toBe("cfg-1");
+      expect(params[columns.indexOf("fee_config_version")]).toBe("7");
+    });
+
     it("uses null for optional fields when not provided", async () => {
       mockPool.query.mockResolvedValueOnce({ rows: [], rowCount: 1 } as any);
 
@@ -67,6 +81,8 @@ describe("FeeAuditService", () => {
         strategyName: "none",
         strategyType: "flat",
         strategyScope: "global",
+        feeConfigId: null,
+        feeConfigVersion: null,
         timeOverrideActive: false,
         rawFee: 0,
         clampedFee: 0,
@@ -104,6 +120,8 @@ describe("FeeAuditService", () => {
         strategyName: "Standard 1.5%",
         strategyType: "percentage",
         strategyScope: "global",
+        feeConfigId: "strategy-uuid-001",
+        feeConfigVersion: "3",
         feePercentage: "1.5000",
         flatAmount: null,
         feeMinimum: "50.00000000",
@@ -131,6 +149,18 @@ describe("FeeAuditService", () => {
       expect(result.records[0].totalAmount).toBe(10150);
       expect(result.records[0].feePercentage).toBe(1.5);
       expect(result.records[0].flatAmount).toBeNull();
+      expect(result.records[0].feeConfigId).toBe("strategy-uuid-001");
+      expect(result.records[0].feeConfigVersion).toBe("3");
+    });
+
+    it("applies feeConfigId filter in the WHERE clause", async () => {
+      mockPool.query.mockResolvedValueOnce({ rows: [{ total: "0" }] } as any);
+      mockPool.query.mockResolvedValueOnce({ rows: [] } as any);
+
+      await service.getAuditRecords({ feeConfigId: "cfg-1" });
+
+      expect(mockPool.query.mock.calls[0][0]).toMatch(/fee_config_id = \$1/);
+      expect(mockPool.query.mock.calls[0][1]).toEqual(["cfg-1"]);
     });
 
     it("applies transactionId filter in the WHERE clause", async () => {
